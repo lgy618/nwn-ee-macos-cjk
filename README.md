@@ -85,6 +85,44 @@ chmod +x launch-macos.command && cp launch-macos.command ~/Applications/无冬�
 | 完全停用汉化 | 删掉 override 里的 dylib 即可（弱链接缺失不报错，slot=0 走原逻辑）。注意：`nwmain` 已削成 arm64-only，Steam 仍可正常启动 |
 | 游戏文件 | Steam → 属性 → 已安装文件 → 验证完整性（会还原原版通用二进制并破坏补丁） |
 
+## 自带模组（付费 DLC）汉化
+
+原版 v163 数据包只覆盖三个经典战役（哀伤之疫 / 昂德之影 / 幽暗大军），
+8 个自带模组（拥王者、暗影守卫、女巫之殇、冠军竞技赛、黑暗游侠的宝藏、
+埃雷莫之风、继嗣为人、无冬象棋）仍是英文。这里附带一条把它们也变成简体中文的流水线。
+
+**译文来源**：[改造研（kaizouken）](https://kaizouken.com/games/neverwinter-nights-ee/)
+的 8193.37-17 繁中 MOD（MEGA 下载 `8193.37-17.7z`，20.2 MB）。它虽然是 Windows
+`version.dll` 补丁，但数据是纯 TSV 翻译表（`bin/win32/nwn_cjk/{text,var,ui}.tsv`，
+7.4 万条英→繁），覆盖全部付费 DLC 与附赠模组——这是目前唯一找到的、覆盖付费模组的译文源。
+用 OpenCC `t2s` 转简体后，对自带模组的**玩家可见文本覆盖率 100%**（26,650/26,650 条）。
+
+**结构要点**（踩过的坑）：8 个 `.mod` 里只有脚本 + `GIT` + `IFO`，真正的
+DLG/UTI/UTC/ARE/UTP 文本全在 `data/hk/{km,sg,ww}_resources.hak` 里——两边都要改。
+
+```sh
+pip install opencc-python-reimplemented
+cd tools/premium
+
+# 1) 从改造研的 nwn_cjk 目录建英→简表（约 7.4 万条）
+python3 build_map.py /path/to/nwn_cjk  /tmp/premium_map.json
+
+# 2) 备份原件到 <游戏>/backup_premium_zh/ 并翻译 8 个 .mod + 3 个 .hak
+python3 translate_premium.py /tmp/premium_map.json "$GAME"
+
+# 还原
+python3 translate_premium.py --restore "$GAME"
+```
+
+`translate_premium.py` 会先备份、再从备份（pristine）翻译并装回，每个文件都校验
+ERF key 列表与原版一致、GFF 全部可解析。`apply_premium.py` 只改写玩家可见字段
+（`Text` / `LocalizedName` / `LocName` / `FirstName` / `LastName` / `DescIdentified` /
+`Description` / `MapNote` / `Mod_Name` / `Mod_Description` / `Name`），跳过开发者注释
+`Comment` 与脚本变量 `Quest`。
+
+已实测：拥王者开场对话（卡利巴斯特）、暗影守卫加载与聊天栏均为中文。
+未覆盖：模组内置英文语音（无字幕配音）、个别开发者调试文本。
+
 ## 已知限制
 
 - 只支持 build 89.8193.37-17（arm64）；游戏更新后补丁点校验不符会跳过，需重新逆向。
