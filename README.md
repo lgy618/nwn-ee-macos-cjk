@@ -2,8 +2,8 @@
 
 给 **Neverwinter Nights: Enhanced Edition**（Steam，macOS，arm64，build **89.8193.37-17**）补上中文渲染：主菜单、模块选择、角色卡、物品栏、NPC 对话全部正常显示简体中文。
 
-- 一个 `DYLD_INSERT_LIBRARIES` 注入的 `.dylib`，配合 **7 处磁盘级分发桩**（无 dylib 时自动回落原逻辑，游戏行为不变）。
-- 不改游戏 EXE 的逻辑，不写存档；删除 dylib + 还原 `nwmain.bak` 即完全恢复。
+- 一个 `nwmain` 弱链接（`LC_LOAD_WEAK_DYLIB`）加载的 `.dylib`（也可用 `DYLD_INSERT_LIBRARIES` 注入），配合 **7 处磁盘级分发桩**（无 dylib 时自动回落原逻辑，游戏行为不变）。Steam「开始游戏」直接启动即可，无需启动器。
+- 不改游戏 EXE 的逻辑，不写存档；删除 dylib + 还原 `nwmain.pristine.bak` 即完全恢复。
 - 文本数据（`dialog.tlk`、字体等）**不在本仓库内**，来自第三方简体补丁包（见下文「前置条件」），本仓库只提供渲染钩子。
 
 效果：
@@ -52,19 +52,24 @@ make                      # 构建 nwn_cht.dylib（也可直接用仓库里预�
 GAME="$HOME/Library/Application Support/Steam/steamapps/common/Neverwinter Nights"
 BIN="$GAME/bin/macos/nwmain.app/Contents/MacOS/nwmain"
 
-# 1) 备份并打二进制补丁（7 个分发桩；字节不符会自动拒绝）
-cp -n "$BIN" "$BIN.bak"
-python3 tools/patch_nwmain.py patch "$BIN"
-
-# 2) 重签名（保留注入所需 entitlements）
-codesign -s - --force --entitlements tools/game.entitlements "$BIN"
-
-# 3) 放 dylib
+# 1) 放 dylib（先放，第 2 步的弱链接指向它）
 mkdir -p "$HOME/Documents/Neverwinter Nights/override"
 cp nwn_cht.dylib "$HOME/Documents/Neverwinter Nights/override/nwn_cht.dylib"
+
+# 2) 备份原版并重建二进制：7 个分发桩 + 弱链接 dylib + 纯 arm64 切片 + 重签
+cp -n "$BIN" "$HOME/Documents/Neverwinter Nights/nwn_cht-src/nwmain.pristine.bak"
+bash tools/rebuild_nwmain.sh
 ```
 
-用 `launch-macos.command`（拷到 `~/Applications/` 双击即可）启动：**必须通过它启动**（设置 `DYLD_INSERT_LIBRARIES`），Steam 的「开始游戏」按钮不带钩子。
+`rebuild_nwmain.sh` 依次做四件事（也可手动执行，见脚本内命令）：
+
+1. `patch_nwmain.py patch` —— 7 处磁盘级分发桩；
+2. `add_dylib_lc.py` —— 往 arm64 切片插入 `LC_LOAD_WEAK_DYLIB` 指向 `override/nwn_cht.dylib`，之后**不需要** `DYLD_INSERT_LIBRARIES`；
+3. `lipo -thin arm64` —— 去掉 x86_64 切片，因为 Steam 启动通用二进制时会选 x86_64 走 Rosetta（vmmap 显示 `X86-64 (translated)`），补丁/钩子全落空；
+4. 对整个 `.app` 重签（`codesign -s - --force --entitlements tools/game.entitlements "$GAME/bin/macos/nwmain.app"`），`codesign --verify --deep --strict` 必须通过。
+   原版 `nwmain.bak` 不要留在 bundle 里（会被算作密封资源，校验失败）。
+
+**Steam 的「开始游戏」和 `launch-macos.command` 两种启动方式都可以**（都已实测中文正常）。启动器保留为不依赖 Steam 的备用入口：
 
 ```sh
 chmod +x launch-macos.command && cp launch-macos.command ~/Applications/无冬之夜中文版.command
@@ -76,9 +81,9 @@ chmod +x launch-macos.command && cp launch-macos.command ~/Applications/无冬�
 
 | 想还原什么 | 操作 |
 |---|---|
-| 游戏二进制 | `cp "$BIN.bak" "$BIN"` |
-| 完全停用汉化 | 不用启动器启动（或删除 override 里的 dylib）——slot=0，游戏按原逻辑运行 |
-| 游戏文件 | Steam → 属性 → 已安装文件 → 验证完整性 |
+| 游戏二进制 | `cp "$HOME/Documents/Neverwinter Nights/nwn_cht-src/nwmain.pristine.bak" "$BIN"`，然后 `codesign -s - --force --entitlements tools/game.entitlements "$GAME/bin/macos/nwmain.app"` |
+| 完全停用汉化 | 删掉 override 里的 dylib 即可（弱链接缺失不报错，slot=0 走原逻辑）。注意：`nwmain` 已削成 arm64-only，Steam 仍可正常启动 |
+| 游戏文件 | Steam → 属性 → 已安装文件 → 验证完整性（会还原原版通用二进制并破坏补丁） |
 
 ## 已知限制
 
